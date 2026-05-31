@@ -1,0 +1,29 @@
+app_debug: true
+stack_debug: false
+http_port: 9801
+jwt:
+  secret: "change-this-to-a-long-random-string"
+  expire_hours: 72
+rpc_port: 9802
+cron_enable: true
+path:
+  root_path: D:\workspace\go_code\src\github.com\xing-zr\gin-api-admin
+dbdriver: MySQL # PostgreSQL
+db:
+  db_driver: mysql
+  host: 127.0.0.1:3306
+  name: base_gin
+  username: root
+  password: hengda
+  prefix: 
+redis:
+  host: 127.0.0.1:6379
+  password:
+  prefix: 
+  default_db: 0
+#  sentinel_service: mymaster
+#  sentinel_addrs:
+#    - 192.168.10.158:26379
+#    - 192.168.10.159:26379
+#    - 192.168.10.160:26379
+#tpart_base_url: http://10.10.0.12:10902
