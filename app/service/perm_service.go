@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -17,6 +18,8 @@ import (
 const RoleCodeSuperAdmin = "super_admin"
 
 const userPermCacheTTL = 30 * time.Minute
+
+var redisCtx = context.Background()
 
 type UserPermSnapshot struct {
 	SuperAdmin bool              `json:"superAdmin"`
@@ -41,7 +44,7 @@ func GetGlobalPermVersion() int64 {
 	if iredis.Redis == nil {
 		return 0
 	}
-	v, err := iredis.Redis.Get(permGlobalVerKey()).Int64()
+	v, err := iredis.Redis.Get(redisCtx, permGlobalVerKey()).Int64()
 	if err != nil {
 		return 0
 	}
@@ -52,7 +55,7 @@ func BumpGlobalPermVersion() int64 {
 	if iredis.Redis == nil {
 		return 0
 	}
-	v, err := iredis.Redis.Incr(permGlobalVerKey()).Result()
+	v, err := iredis.Redis.Incr(redisCtx, permGlobalVerKey()).Result()
 	if err != nil {
 		log.Printf("[perm] bump global ver: %v", err)
 		return 0
@@ -132,7 +135,7 @@ func cacheUserPermSnapshot(uid uint, snap *UserPermSnapshot) {
 	if err != nil {
 		return
 	}
-	if err := iredis.Redis.Set(permUserKey(uid), string(b), userPermCacheTTL).Err(); err != nil {
+	if err := iredis.Redis.Set(redisCtx, permUserKey(uid), string(b), userPermCacheTTL).Err(); err != nil {
 		log.Printf("[perm] cache user %d: %v", uid, err)
 	}
 }
@@ -140,7 +143,7 @@ func cacheUserPermSnapshot(uid uint, snap *UserPermSnapshot) {
 func GetUserPermSnapshot(userID uint) (*UserPermSnapshot, error) {
 	globalVer := GetGlobalPermVersion()
 	if iredis.Redis != nil {
-		raw, err := iredis.Redis.Get(permUserKey(userID)).Bytes()
+		raw, err := iredis.Redis.Get(redisCtx, permUserKey(userID)).Bytes()
 		if err == nil && len(raw) > 0 {
 			var snap UserPermSnapshot
 			if json.Unmarshal(raw, &snap) == nil {
@@ -168,7 +171,7 @@ func InvalidateUserPermCache(userIDs ...uint) {
 		return
 	}
 	for _, uid := range userIDs {
-		_ = iredis.Redis.Del(permUserKey(uid)).Err()
+		_ = iredis.Redis.Del(redisCtx, permUserKey(uid)).Err()
 	}
 }
 
@@ -192,9 +195,9 @@ func InvalidateAllPermCache() {
 		return
 	}
 	prefix := redisKey("admin:perm:user:")
-	iter := iredis.Redis.Scan(0, prefix+"*", 100).Iterator()
-	for iter.Next() {
-		_ = iredis.Redis.Del(iter.Val()).Err()
+	iter := iredis.Redis.Scan(redisCtx, 0, prefix+"*", 100).Iterator()
+	for iter.Next(redisCtx) {
+		_ = iredis.Redis.Del(redisCtx, iter.Val()).Err()
 	}
 }
 

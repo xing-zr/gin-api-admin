@@ -1,10 +1,14 @@
 package controller
 
 import (
+	"strings"
+	"time"
+
 	"github.com/gin-gonic/gin"
 	"github.com/xing-zr/gin-api-admin/app/middleware"
 	"github.com/xing-zr/gin-api-admin/app/response"
 	"github.com/xing-zr/gin-api-admin/app/service"
+	"github.com/xing-zr/gin-api-admin/internal/jwtutil"
 	"github.com/xing-zr/gin-api-admin/utils/captcha"
 )
 
@@ -36,6 +40,50 @@ func (a *AuthController) Login(c *gin.Context) {
 		return
 	}
 	response.OK(c, out)
+}
+
+func (a *AuthController) Refresh(c *gin.Context) {
+	var req service.RefreshReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.FailBadRequest(c, err.Error())
+		return
+	}
+	out, err := service.Refresh(req)
+	if err != nil {
+		response.FailUnauthorized(c, err.Error())
+		return
+	}
+	response.OK(c, out)
+}
+
+func (a *AuthController) Logout(c *gin.Context) {
+	var req service.LogoutReq
+	_ = c.ShouldBindJSON(&req)
+
+	jti := ""
+	if v, ok := c.Get(middleware.CtxJTIKey); ok {
+		jti, _ = v.(string)
+	}
+	raw := bearerToken(c.GetHeader("Authorization"))
+	var exp time.Time
+	if raw != "" {
+		if claims, err := jwtutil.Parse(raw); err == nil {
+			exp = jwtutil.ClaimsExpiry(claims)
+			if jti == "" {
+				jti = claims.JTI
+			}
+		}
+	}
+	_ = service.Logout(raw, req.RefreshToken, jti, exp)
+	response.OK(c, nil)
+}
+
+func bearerToken(h string) string {
+	const p = "Bearer "
+	if !strings.HasPrefix(h, p) {
+		return ""
+	}
+	return strings.TrimSpace(strings.TrimPrefix(h, p))
 }
 
 func (a *AuthController) Profile(c *gin.Context) {

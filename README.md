@@ -1,21 +1,23 @@
 # Gin API Admin
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Go Version](https://img.shields.io/badge/Go-1.23.7-00ADD8?logo=go)](go.mod)
+[![Go Version](https://img.shields.io/badge/Go-1.25.7-00ADD8?logo=go)](go.mod)
 
 基于 **Go + Gin + GORM** 的后台管理 API 服务，配套前端 [admin-web](https://github.com/xing-zr/admin-web) 使用。提供 JWT 鉴权、RBAC 权限、动态菜单、用户/角色/部门管理及完整日志能力，可作为中后台项目的后端起点。
 
 ## 项目特性
 
 - **RESTful API**：统一响应格式，接口前缀 `/api`
-- **JWT 鉴权**：登录态校验 + 账号启用状态检查
+- **JWT 鉴权**：Access Token + Refresh Token，支持注销与刷新
+- **会话安全**：改密/禁用/删除用户时撤销 refresh token 并使旧 access token 失效
 - **RBAC 权限**：权限码 → API 路由映射，中间件自动校验
 - **动态菜单**：菜单与权限、角色关联，前端按菜单动态注册路由
 - **系统管理**：用户、角色、菜单、部门、权限、API 注册
-- **日志能力**：登录日志、操作日志（自动记录）、运行日志在线查看
-- **验证码登录**：图形验证码 + Redis 缓存
+- **日志能力**：登录日志、操作日志（异步写入 + 敏感字段脱敏）、运行日志在线查看
+- **验证码登录**：图形验证码，Redis 存储
+- **限流与健康检查**：登录/验证码 IP 限流，`/healthz`、`/readyz` 探针
 - **多数据库**：MySQL / PostgreSQL（配置切换）
-- **可观测性**：Zap 结构化日志 + 日志轮转
+- **可观测性**：Zap 结构化日志 + 日志轮转；HTTP Server 超时配置
 
 ## 相关仓库
 
@@ -28,23 +30,29 @@
 
 | 类别 | 技术 |
 |------|------|
-| 语言 / 框架 | Go 1.23、Gin |
+| 语言 / 框架 | Go 1.25、Gin |
 | ORM | GORM |
 | 配置 | Viper（YAML） |
-| 缓存 | Redis |
-| 鉴权 | JWT（golang-jwt/jwt） |
+| 缓存 | Redis（go-redis/v9） |
+| 鉴权 | JWT（golang-jwt/jwt/v5） |
 | 日志 | Zap + lumberjack |
 | 验证码 | base64Captcha |
 
 ## 功能模块
 
 ```
+健康检查
+├── GET  /healthz               存活探针
+└── GET  /readyz                就绪探针（DB + Redis）
+
 认证
-├── GET  /api/auth/captcha      验证码
-├── POST /api/auth/login        登录
+├── GET  /api/auth/captcha      验证码（IP 限流）
+├── POST /api/auth/login        登录（IP 限流）
+├── POST /api/auth/refresh      刷新 Access Token
+├── POST /api/auth/logout       注销（需 JWT）
 └── GET  /api/auth/profile      当前用户信息与菜单
 
-系统管理（/api/admin，需 JWT + RBAC）
+系统管理（/api/admin，需 JWT + ActiveUser + RBAC）
 ├── 用户管理      /users
 ├── 角色管理      /roles
 ├── 菜单管理      /menus
@@ -62,18 +70,21 @@
 ┌─────────────┐     /api      ┌──────────────────────────────────┐
 │  admin-web  │ ────────────► │  Gin HTTP Server (:9801)         │
 │  (Vue 3)    │               │  ├─ JWT / ActiveUser / RBAC      │
-└─────────────┘               │  ├─ Controller → Service         │
+└─────────────┘               │  ├─ 限流 / 操作日志（异步）       │
+                              │  ├─ Controller → Service         │
                               │  └─ GORM                         │
                               └──────────┬───────────┬───────────┘
                                          │           │
                                     MySQL/PG      Redis
+                                    （用户状态缓存、验证码、
+                                     Token 黑名单/Refresh、权限缓存）
 ```
 
-权限校验流程：请求进入 → JWT 解析用户 → 校验账号状态 → 匹配已注册 API 路由 → 校验用户是否拥有对应权限码。
+权限校验流程：请求进入 → JWT 解析（含黑名单 / 会话撤销检查）→ 校验账号启用状态（Redis 缓存）→ 匹配已注册 API 路由 → 校验用户是否拥有对应权限码。
 
 ## 环境要求
 
-- Go **1.23.7+**
+- Go **1.25.7+**
 - MySQL 5.7+ 或 PostgreSQL 12+
 - Redis 6+
 
@@ -108,7 +119,10 @@ Copy-Item config_example.yaml config.yaml
 | `dbdriver` | `MySQL` 或 `PostgreSQL` |
 | `db.*` | 数据库连接信息 |
 | `redis.*` | Redis 连接信息 |
-| `jwt.secret` | JWT 密钥（**生产环境务必修改**） |
+| `jwt.secret` | JWT 密钥（**生产环境务必修改，且 ≥32 位**） |
+| `jwt.expire_hours` | Access Token 有效期（小时），默认 `72` |
+| `jwt.refresh_expire_hours` | Refresh Token 有效期（小时），默认 `168` |
+| `trusted_proxies` | 反向代理 IP 白名单；留空则不信任 `X-Forwarded-For` |
 | `http_port` | 服务端口，默认 `9801` |
 
 ### 3. 创建数据库
@@ -186,7 +200,7 @@ gin-api-admin/
 │   ├── controller/     # HTTP 控制器
 │   ├── service/        # 业务逻辑（含 RBAC、API 路由匹配）
 │   ├── model/          # GORM 模型
-│   ├── middleware/     # JWT、RBAC、操作日志、CORS、Recovery
+│   ├── middleware/     # JWT、RBAC、限流、操作日志、CORS、Recovery
 │   ├── router/         # 路由注册
 │   ├── response/       # 统一响应封装
 │   └── server.go       # HTTP 服务启动
@@ -195,11 +209,12 @@ gin-api-admin/
 │   ├── migration.go    # 表迁移
 │   └── seeds/          # 种子数据（权限、菜单、管理员）
 ├── internal/
+│   ├── cache/          # Redis 缓存（用户状态等）
 │   ├── db/             # 数据库连接
-│   ├── redis/          # Redis 连接
-│   ├── logger/         # Zap 日志
-│   └── jwt/            # JWT 工具
-├── utils/              # 通用工具
+│   ├── jwtutil/        # JWT 签发/解析、Token 存储
+│   ├── redis/          # Redis 连接（go-redis/v9）
+│   └── logger/         # Zap 日志
+├── utils/              # 通用工具（验证码等）
 ├── config_example.yaml # 配置示例（提交到仓库）
 ├── config.yaml         # 本地配置（已在 .gitignore，勿提交）
 ├── main.go             # 程序入口
@@ -208,10 +223,18 @@ gin-api-admin/
 
 ## 生产部署建议
 
-1. 将 `app_debug` 设为 `false`，Gin 将切换为 Release 模式。
-2. 使用强随机字符串替换 `jwt.secret`。
-3. 前端执行 `npm run build` 后，由 Nginx 等反向代理托管静态资源，并将 `/api` 转发至本服务。
-4. 使用 systemd、supervisor 或容器编排保持进程常驻；编译产物示例：
+1. 将 `app_debug` 设为 `false`，Gin 将切换为 Release 模式；此时若 `jwt.secret` 为空或过弱，服务将**拒绝启动**。
+2. 使用强随机字符串（≥32 位）替换 `jwt.secret`。
+3. 若前面有 Nginx / 负载均衡，配置 `trusted_proxies`，以便限流与日志记录真实客户端 IP：
+
+```yaml
+trusted_proxies:
+  - 127.0.0.1
+  - 10.0.0.0/8
+```
+
+4. 前端执行 `npm run build` 后，由 Nginx 等反向代理托管静态资源，并将 `/api` 转发至本服务。
+5. 使用 systemd、supervisor 或容器编排保持进程常驻；编译产物示例：
 
 ```bash
 go build -o gin-api-admin .
@@ -228,7 +251,26 @@ go build -o gin-api-admin .
 
 ### 响应格式
 
-接口统一返回 JSON，常见字段：`code`、`msg`、`data`。HTTP 状态码与业务码配合使用，前端 axios 拦截器可按 `code` 处理。
+接口统一返回 JSON：
+
+```json
+{
+  "code": 0,
+  "message": "ok",
+  "data": {}
+}
+```
+
+`code === 0` 表示成功；HTTP 状态码与业务码配合使用，前端 axios 拦截器按 `code` 与 `message` 处理。
+
+### Token 机制简述
+
+| 类型 | 说明 |
+|------|------|
+| Access Token | JWT，请求头 `Authorization: Bearer <token>` |
+| Refresh Token | 随机字符串，存 Redis；用于 `/api/auth/refresh` 换取新 token 对 |
+| 注销 | `/api/auth/logout` 将 JTI 加入黑名单并删除 refresh token |
+| 强制下线 | 改密、禁用或删除用户时，撤销 refresh token 并使已签发 access token 失效 |
 
 ## 参与贡献
 

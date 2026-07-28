@@ -1,9 +1,14 @@
 app_debug: true
 stack_debug: false
 http_port: 9801
+# 反向代理 IP 白名单，留空则不信任 X-Forwarded-For（直连部署推荐）
+# trusted_proxies:
+#   - 127.0.0.1
+#   - 10.0.0.0/8
 jwt:
   secret: "change-this-to-a-long-random-string"
   expire_hours: 72
+  refresh_expire_hours: 168
 rpc_port: 9802
 cron_enable: true
 path:

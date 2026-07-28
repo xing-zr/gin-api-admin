@@ -4,7 +4,9 @@ import (
 	"errors"
 
 	"github.com/xing-zr/gin-api-admin/app/model"
+	"github.com/xing-zr/gin-api-admin/internal/cache"
 	"github.com/xing-zr/gin-api-admin/internal/db"
+	"github.com/xing-zr/gin-api-admin/internal/jwtutil"
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 )
@@ -159,6 +161,10 @@ func AdminUserUpdate(id uint, req AdminUserUpdateReq) error {
 			return err
 		}
 		InvalidateUserPermCache(u.ID)
+		cache.InvalidateUserStatus(u.ID)
+		if req.Password != "" || req.Status != 1 {
+			jwtutil.RevokeAllUserSessions(u.ID)
+		}
 		return nil
 	})
 }
@@ -179,6 +185,8 @@ func AdminUserDelete(id uint) error {
 			return err
 		}
 		InvalidateUserPermCache(u.ID)
+		cache.InvalidateUserStatus(u.ID)
+		jwtutil.RevokeAllUserSessions(u.ID)
 		return nil
 	})
 }

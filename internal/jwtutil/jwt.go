@@ -11,6 +11,7 @@ import (
 type Claims struct {
 	UserID   uint   `json:"uid"`
 	Username string `json:"username"`
+	JTI      string `json:"jti"`
 	jwt.RegisteredClaims
 }
 
@@ -30,23 +31,37 @@ func expireDuration() time.Duration {
 	return time.Duration(h) * time.Hour
 }
 
-func Sign(userID uint, username string) (string, error) {
+func Sign(userID uint, username string) (token string, jti string, exp time.Time, err error) {
+	jti, err = NewRandomToken(16)
+	if err != nil {
+		return "", "", time.Time{}, err
+	}
 	now := time.Now()
+	exp = now.Add(expireDuration())
 	claims := Claims{
 		UserID:   userID,
 		Username: username,
+		JTI:      jti,
 		RegisteredClaims: jwt.RegisteredClaims{
-			ExpiresAt: jwt.NewNumericDate(now.Add(expireDuration())),
+			ID:        jti,
+			ExpiresAt: jwt.NewNumericDate(exp),
 			IssuedAt:  jwt.NewNumericDate(now),
 			NotBefore: jwt.NewNumericDate(now),
 		},
 	}
 	t := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-	return t.SignedString(secret())
+	token, err = t.SignedString(secret())
+	if err != nil {
+		return "", "", time.Time{}, err
+	}
+	return token, jti, exp, nil
 }
 
 func Parse(tokenStr string) (*Claims, error) {
 	t, err := jwt.ParseWithClaims(tokenStr, &Claims{}, func(t *jwt.Token) (interface{}, error) {
+		if t.Method != jwt.SigningMethodHS256 {
+			return nil, errors.New("unexpected signing method")
+		}
 		return secret(), nil
 	})
 	if err != nil {
@@ -56,5 +71,22 @@ func Parse(tokenStr string) (*Claims, error) {
 	if !ok || !t.Valid {
 		return nil, errors.New("invalid token")
 	}
+	if claims.JTI == "" {
+		claims.JTI = claims.RegisteredClaims.ID
+	}
 	return claims, nil
+}
+
+func ClaimsExpiry(claims *Claims) time.Time {
+	if claims == nil || claims.ExpiresAt == nil {
+		return time.Now()
+	}
+	return claims.ExpiresAt.Time
+}
+
+func ClaimsIssuedAt(claims *Claims) time.Time {
+	if claims == nil || claims.IssuedAt == nil {
+		return time.Time{}
+	}
+	return claims.IssuedAt.Time
 }

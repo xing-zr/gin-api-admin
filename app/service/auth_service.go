@@ -3,8 +3,10 @@ package service
 import (
 	"errors"
 	"sort"
+	"time"
 
 	"github.com/xing-zr/gin-api-admin/app/model"
+	"github.com/xing-zr/gin-api-admin/internal/cache"
 	"github.com/xing-zr/gin-api-admin/utils/captcha"
 	"github.com/xing-zr/gin-api-admin/internal/db"
 	"github.com/xing-zr/gin-api-admin/internal/jwtutil"
@@ -20,11 +22,12 @@ type LoginReq struct {
 }
 
 type LoginResp struct {
-	Token       string      `json:"token"`
-	User        AdminUserVO `json:"user"`
-	Menus       []MenuTree  `json:"menus"`
-	Permissions []string    `json:"permissions"`
-	SuperAdmin  bool        `json:"superAdmin"`
+	Token        string      `json:"token"`
+	RefreshToken string      `json:"refreshToken,omitempty"`
+	User         AdminUserVO `json:"user"`
+	Menus        []MenuTree  `json:"menus"`
+	Permissions  []string    `json:"permissions"`
+	SuperAdmin   bool        `json:"superAdmin"`
 }
 
 type AdminUserVO struct {
@@ -72,20 +75,84 @@ func Login(req LoginReq, ip, userAgent string) (*LoginResp, error) {
 		RecordLoginLog(u.ID, u.Username, ip, userAgent, 0, "用户名或密码错误")
 		return nil, errors.New("用户名或密码错误")
 	}
-	token, err := jwtutil.Sign(u.ID, u.Username)
+	token, _, _, err := jwtutil.Sign(u.ID, u.Username)
 	if err != nil {
 		RecordLoginLog(u.ID, u.Username, ip, userAgent, 0, "签发token失败")
 		return nil, err
 	}
+	refreshToken, err := jwtutil.NewRandomToken(32)
+	if err != nil {
+		RecordLoginLog(u.ID, u.Username, ip, userAgent, 0, "签发refresh token失败")
+		return nil, err
+	}
+	if err := jwtutil.SaveRefreshToken(refreshToken, u.ID, u.Username); err != nil {
+		RecordLoginLog(u.ID, u.Username, ip, userAgent, 0, "保存refresh token失败")
+		return nil, err
+	}
 	RecordLoginLog(u.ID, u.Username, ip, userAgent, 1, "")
-	return buildLoginResp(u.ID, token)
+	resp, err := buildLoginResp(u.ID, token, refreshToken)
+	return resp, err
+}
+
+type RefreshReq struct {
+	RefreshToken string `json:"refreshToken" binding:"required"`
+}
+
+type LogoutReq struct {
+	RefreshToken string `json:"refreshToken"`
+}
+
+func Refresh(req RefreshReq) (*LoginResp, error) {
+	userID, username, ok, err := jwtutil.GetRefreshToken(req.RefreshToken)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, errors.New("refresh token 无效或已过期")
+	}
+	status, found, err := cache.GetUserStatus(userID)
+	if err != nil {
+		return nil, errors.New("用户不存在")
+	}
+	if !found || status != 1 {
+		jwtutil.DeleteRefreshToken(req.RefreshToken)
+		return nil, errors.New("账号已禁用")
+	}
+
+	token, _, _, err := jwtutil.Sign(userID, username)
+	if err != nil {
+		return nil, err
+	}
+	jwtutil.DeleteRefreshToken(req.RefreshToken)
+	newRefresh, err := jwtutil.NewRandomToken(32)
+	if err != nil {
+		return nil, err
+	}
+	if err := jwtutil.SaveRefreshToken(newRefresh, userID, username); err != nil {
+		return nil, err
+	}
+	return buildLoginResp(userID, token, newRefresh)
+}
+
+func Logout(accessToken, refreshToken string, jti string, exp time.Time) error {
+	if jti != "" {
+		_ = jwtutil.BlacklistJTI(jti, exp)
+	} else if accessToken != "" {
+		if claims, err := jwtutil.Parse(accessToken); err == nil && claims.JTI != "" {
+			_ = jwtutil.BlacklistJTI(claims.JTI, jwtutil.ClaimsExpiry(claims))
+		}
+	}
+	if refreshToken != "" {
+		jwtutil.DeleteRefreshToken(refreshToken)
+	}
+	return nil
 }
 
 func Profile(userID uint) (*LoginResp, error) {
-	return buildLoginResp(userID, "")
+	return buildLoginResp(userID, "", "")
 }
 
-func buildLoginResp(userID uint, token string) (*LoginResp, error) {
+func buildLoginResp(userID uint, token, refreshToken string) (*LoginResp, error) {
 	var u model.AdminUser
 	if err := db.DB.First(&u, userID).Error; err != nil {
 		return nil, err
@@ -100,7 +167,8 @@ func buildLoginResp(userID uint, token string) (*LoginResp, error) {
 	}
 	tree := BuildMenuTree(menus)
 	return &LoginResp{
-		Token: token,
+		Token:        token,
+		RefreshToken: refreshToken,
 		User: AdminUserVO{
 			ID: u.ID, Username: u.Username, Nickname: u.Nickname, Avatar: u.Avatar, Status: u.Status,
 		},

@@ -52,20 +52,22 @@ type Logger struct {
 
 // JWT JWT 配置
 type JWT struct {
-	Secret      string `mapstructure:"secret"`
-	ExpireHours int    `mapstructure:"expire_hours"`
+	Secret             string `mapstructure:"secret"`
+	ExpireHours        int    `mapstructure:"expire_hours"`
+	RefreshExpireHours int    `mapstructure:"refresh_expire_hours"`
 }
 
 // Config 配置聚合
 type Config struct {
-	AppDebug   bool   `mapstructure:"app_debug"`
-	StackDebug bool   `mapstructure:"stack_debug"`
-	HttpPort   string `mapstructure:"http_port"`
-	Path       Path   `mapstructure:"path"`
-	DB         DB     `mapstructure:"db"`
-	Redis      Redis  `mapstructure:"redis"`
-	Logger     Logger `mapstructure:"logger"`
-	JWT        JWT    `mapstructure:"jwt"`
+	AppDebug       bool     `mapstructure:"app_debug"`
+	StackDebug     bool     `mapstructure:"stack_debug"`
+	HttpPort       string   `mapstructure:"http_port"`
+	TrustedProxies []string `mapstructure:"trusted_proxies"`
+	Path           Path     `mapstructure:"path"`
+	DB             DB       `mapstructure:"db"`
+	Redis          Redis    `mapstructure:"redis"`
+	Logger         Logger   `mapstructure:"logger"`
+	JWT            JWT      `mapstructure:"jwt"`
 }
 
 var Conf Config
@@ -92,6 +94,9 @@ func Init(configPath string) {
 	if Conf.JWT.ExpireHours <= 0 {
 		Conf.JWT.ExpireHours = 72
 	}
+	if Conf.JWT.RefreshExpireHours <= 0 {
+		Conf.JWT.RefreshExpireHours = 168
+	}
 	if Conf.Logger.Filename == "" {
 		Conf.Logger.Filename = "logs.log"
 	}
@@ -116,4 +121,35 @@ func Init(configPath string) {
 	Conf.Path.Public = Conf.Path.Root + string(filepath.Separator) + "public"
 	Conf.Path.Runtime = Conf.Path.Root + string(filepath.Separator) + "runtime"
 	Conf.Path.Log = Conf.Path.Runtime + string(filepath.Separator) + "logs"
+
+	Validate()
+}
+
+var weakJWTSecrets = []string{
+	"",
+	"change-me-in-config",
+	"change-this-to-a-long-random-string",
+	"secret",
+	"jwt-secret",
+}
+
+// Validate 生产环境关键配置校验。
+func Validate() {
+	if Conf.AppDebug {
+		return
+	}
+	secret := Conf.JWT.Secret
+	weak := len(secret) < 32
+	if !weak {
+		lower := strings.ToLower(strings.TrimSpace(secret))
+		for _, w := range weakJWTSecrets {
+			if w != "" && lower == w {
+				weak = true
+				break
+			}
+		}
+	}
+	if weak {
+		log.Fatal("[fatal] jwt.secret must be a strong random string (32+ chars) when app_debug is false")
+	}
 }

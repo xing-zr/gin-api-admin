@@ -10,6 +10,7 @@ import (
 
 const CtxUserIDKey = "adminUserID"
 const CtxUsernameKey = "adminUsername"
+const CtxJTIKey = "adminJTI"
 
 // JWTAuth 校验 Authorization: Bearer <token>
 func JWTAuth() gin.HandlerFunc {
@@ -33,8 +34,32 @@ func JWTAuth() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
+		if claims.JTI != "" {
+			blacklisted, err := jwtutil.IsBlacklisted(claims.JTI)
+			if err != nil {
+				response.FailServer(c, "token 校验失败")
+				c.Abort()
+				return
+			}
+			if blacklisted {
+				response.FailUnauthorized(c, "token 已失效")
+				c.Abort()
+				return
+			}
+		}
+		issuedAt := jwtutil.ClaimsIssuedAt(claims)
+		if revoked, err := jwtutil.IsUserTokenRevoked(claims.UserID, issuedAt); err != nil {
+			response.FailServer(c, "token 校验失败")
+			c.Abort()
+			return
+		} else if revoked {
+			response.FailUnauthorized(c, "token 已失效")
+			c.Abort()
+			return
+		}
 		c.Set(CtxUserIDKey, claims.UserID)
 		c.Set(CtxUsernameKey, claims.Username)
+		c.Set(CtxJTIKey, claims.JTI)
 		c.Next()
 	}
 }

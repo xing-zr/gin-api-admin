@@ -44,6 +44,9 @@ func (h *Server) Run() {
 
 	// 初始化gin
 	engine := gin.New()
+	if err := engine.SetTrustedProxies(config.Conf.TrustedProxies); err != nil {
+		log.Fatalf("[fatal] trusted_proxies: %s\n", err)
+	}
 	// 加载全局日志中间件
 	engine.Use(gin.Logger())
 	// 自定义异常处理
@@ -59,10 +62,17 @@ func (h *Server) Run() {
 	// 加载路由
 	router.ApiRoute(engine)
 
+	middleware.InitOpLogWorker()
+	defer middleware.ShutdownOpLogWorker()
+
 	// 初始化HTTP服务
 	srv := &http.Server{
-		Addr:    ":" + config.Conf.HttpPort,
-		Handler: engine,
+		Addr:              ":" + config.Conf.HttpPort,
+		Handler:           engine,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      60 * time.Second,
+		IdleTimeout:       120 * time.Second,
 	}
 
 	go func() {

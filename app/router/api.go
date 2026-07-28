@@ -1,18 +1,26 @@
 package router
 
 import (
+	"time"
+
 	"github.com/gin-gonic/gin"
 	"github.com/xing-zr/gin-api-admin/app/controller"
 	"github.com/xing-zr/gin-api-admin/app/middleware"
 )
 
 func ApiRoute(engine *gin.Engine) {
+	healthCtl := controller.NewHealthController()
+	engine.GET("/healthz", healthCtl.Healthz)
+	engine.GET("/readyz", healthCtl.Readyz)
+
 	api := engine.Group("/api")
 
 	authCtl := controller.NewAuthController()
 	auth := api.Group("/auth")
-	auth.GET("/captcha", authCtl.Captcha)
-	auth.POST("/login", authCtl.Login)
+	auth.GET("/captcha", middleware.RateLimit(30, time.Minute), authCtl.Captcha)
+	auth.POST("/login", middleware.RateLimit(10, time.Minute), authCtl.Login)
+	auth.POST("/refresh", middleware.RateLimit(30, time.Minute), authCtl.Refresh)
+	auth.POST("/logout", middleware.JWTAuth(), authCtl.Logout)
 	auth.GET("/profile", middleware.JWTAuth(), authCtl.Profile)
 
 	admin := api.Group("/admin")

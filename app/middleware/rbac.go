@@ -2,10 +2,9 @@ package middleware
 
 import (
 	"github.com/gin-gonic/gin"
-	"github.com/xing-zr/gin-api-admin/app/model"
 	"github.com/xing-zr/gin-api-admin/app/response"
 	"github.com/xing-zr/gin-api-admin/app/service"
-	"github.com/xing-zr/gin-api-admin/internal/db"
+	"github.com/xing-zr/gin-api-admin/internal/cache"
 )
 
 // ActiveUser 校验账号启用状态（需在 JWTAuth 之后）
@@ -23,13 +22,13 @@ func ActiveUser() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-		var u model.AdminUser
-		if err := db.DB.Select("id", "status").First(&u, uid).Error; err != nil {
+		status, found, err := cache.GetUserStatus(uid)
+		if err != nil {
 			response.FailUnauthorized(c, "用户不存在")
 			c.Abort()
 			return
 		}
-		if u.Status != 1 {
+		if !found || status != 1 {
 			response.FailUnauthorized(c, "账号已禁用")
 			c.Abort()
 			return
