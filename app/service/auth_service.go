@@ -58,10 +58,16 @@ func Login(req LoginReq, ip, userAgent string) (*LoginResp, error) {
 		RecordLoginLog(0, req.Username, ip, userAgent, 0, "验证码错误")
 		return nil, errors.New("验证码错误或已过期")
 	}
+	if locked, remain := cache.IsLoginLocked(req.Username); locked {
+		msg := cache.LoginLockMessage(remain)
+		RecordLoginLog(0, req.Username, ip, userAgent, 0, msg)
+		return nil, errors.New(msg)
+	}
 	var u model.AdminUser
 	err := db.DB.Where("username = ?", req.Username).First(&u).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
+			cache.RecordLoginFailure(req.Username)
 			RecordLoginLog(0, req.Username, ip, userAgent, 0, "用户名或密码错误")
 			return nil, errors.New("用户名或密码错误")
 		}
@@ -72,9 +78,11 @@ func Login(req LoginReq, ip, userAgent string) (*LoginResp, error) {
 		return nil, errors.New("账号已禁用")
 	}
 	if err := bcrypt.CompareHashAndPassword([]byte(u.Password), []byte(req.Password)); err != nil {
+		cache.RecordLoginFailure(req.Username)
 		RecordLoginLog(u.ID, u.Username, ip, userAgent, 0, "用户名或密码错误")
 		return nil, errors.New("用户名或密码错误")
 	}
+	cache.ClearLoginFailures(req.Username)
 	token, _, _, err := jwtutil.Sign(u.ID, u.Username)
 	if err != nil {
 		RecordLoginLog(u.ID, u.Username, ip, userAgent, 0, "签发token失败")
@@ -150,6 +158,37 @@ func Logout(accessToken, refreshToken string, jti string, exp time.Time) error {
 
 func Profile(userID uint) (*LoginResp, error) {
 	return buildLoginResp(userID, "", "")
+}
+
+type ChangePasswordReq struct {
+	OldPassword string `json:"oldPassword" binding:"required"`
+	NewPassword string `json:"newPassword" binding:"required,min=6"`
+}
+
+func ChangePassword(userID uint, req ChangePasswordReq) error {
+	if len(req.NewPassword) < 6 {
+		return errors.New("新密码至少 6 位")
+	}
+	if req.OldPassword == req.NewPassword {
+		return errors.New("新密码不能与原密码相同")
+	}
+	var u model.AdminUser
+	if err := db.DB.First(&u, userID).Error; err != nil {
+		return errors.New("用户不存在")
+	}
+	if err := bcrypt.CompareHashAndPassword([]byte(u.Password), []byte(req.OldPassword)); err != nil {
+		return errors.New("原密码错误")
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(req.NewPassword), bcrypt.DefaultCost)
+	if err != nil {
+		return err
+	}
+	if err := db.DB.Model(&u).Update("password", string(hash)).Error; err != nil {
+		return err
+	}
+	cache.InvalidateUserStatus(userID)
+	jwtutil.RevokeAllUserSessions(userID)
+	return nil
 }
 
 func buildLoginResp(userID uint, token, refreshToken string) (*LoginResp, error) {

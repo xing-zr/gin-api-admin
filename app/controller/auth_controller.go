@@ -86,6 +86,24 @@ func bearerToken(h string) string {
 	return strings.TrimSpace(strings.TrimPrefix(h, p))
 }
 
+func (a *AuthController) ChangePassword(c *gin.Context) {
+	uid, ok := c.Get(middleware.CtxUserIDKey)
+	if !ok {
+		response.FailUnauthorized(c, "未登录")
+		return
+	}
+	var req service.ChangePasswordReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.FailBadRequest(c, err.Error())
+		return
+	}
+	if err := service.ChangePassword(uid.(uint), req); err != nil {
+		response.FailBadRequest(c, err.Error())
+		return
+	}
+	response.OK(c, nil)
+}
+
 func (a *AuthController) Profile(c *gin.Context) {
 	uid, ok := c.Get(middleware.CtxUserIDKey)
 	if !ok {

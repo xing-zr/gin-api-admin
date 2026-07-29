@@ -1,9 +1,9 @@
 package middleware
 
 import (
+	"fmt"
 	"net"
 	"net/http"
-	"net/http/httputil"
 	"os"
 	"strings"
 	"time"
@@ -17,10 +17,8 @@ func Recovery() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		defer func() {
 			if err := recover(); err != nil {
-				// 获取用户的请求信息
-				httpRequest, _ := httputil.DumpRequest(c.Request, true)
+				reqSummary := safeRequestSummary(c)
 
-				// 链接中断，客户端中断连接为正常行为，不需要记录堆栈信息
 				var brokenPipe bool
 				if ne, ok := err.(*net.OpError); ok {
 					if se, ok := ne.Err.(*os.SyscallError); ok {
@@ -30,28 +28,24 @@ func Recovery() gin.HandlerFunc {
 						}
 					}
 				}
-				// 链接中断的情况
 				if brokenPipe {
 					logger.Error(c.Request.URL.Path,
 						zap.Time("time", time.Now()),
 						zap.Any("error", err),
-						zap.String("request", string(httpRequest)),
+						zap.String("request", reqSummary),
 					)
 					c.Error(err.(error))
 					c.Abort()
-					// 链接已断开，无法写状态码
 					return
 				}
 
-				// 如果不是链接中断，就开始记录堆栈信息
 				logger.Error("recovery from panic",
-					zap.Time("time", time.Now()),               // 记录时间
-					zap.Any("error", err),                      // 记录错误信息
-					zap.String("request", string(httpRequest)), // 请求信息
-					zap.Stack("stacktrace"),                    // 调用堆栈信息
+					zap.Time("time", time.Now()),
+					zap.Any("error", err),
+					zap.String("request", reqSummary),
+					zap.Stack("stacktrace"),
 				)
 
-				// 返回 500 状态码
 				c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{
 					"message": "服务器内部错误，请稍后再试",
 				})
@@ -60,4 +54,24 @@ func Recovery() gin.HandlerFunc {
 
 		c.Next()
 	}
+}
+
+// safeRequestSummary 记录 method/path 与非敏感请求头，避免 panic 日志泄露密码与 token。
+func safeRequestSummary(c *gin.Context) string {
+	if c == nil || c.Request == nil {
+		return ""
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s %s", c.Request.Method, c.Request.URL.String())
+	for k, vals := range c.Request.Header {
+		lower := strings.ToLower(k)
+		if lower == "authorization" || lower == "cookie" || lower == "x-api-key" {
+			fmt.Fprintf(&b, "\n%s: ***", k)
+			continue
+		}
+		for _, v := range vals {
+			fmt.Fprintf(&b, "\n%s: %s", k, v)
+		}
+	}
+	return b.String()
 }

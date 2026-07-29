@@ -21,6 +21,7 @@ func ApiRoute(engine *gin.Engine) {
 	auth.POST("/login", middleware.RateLimit(10, time.Minute), authCtl.Login)
 	auth.POST("/refresh", middleware.RateLimit(30, time.Minute), authCtl.Refresh)
 	auth.POST("/logout", middleware.JWTAuth(), authCtl.Logout)
+	auth.PUT("/password", middleware.JWTAuth(), authCtl.ChangePassword)
 	auth.GET("/profile", middleware.JWTAuth(), authCtl.Profile)
 
 	admin := api.Group("/admin")
