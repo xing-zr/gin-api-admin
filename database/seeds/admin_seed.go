@@ -1,7 +1,6 @@
 package seeds
 
 import (
-	"errors"
 	"log"
 
 	"github.com/xing-zr/gin-api-admin/app/model"
@@ -38,11 +37,6 @@ var adminSeedMenuRoots = []menuTree{
 			{Name: "系统日志", Path: "/system/runtime-logs", Component: "system/runtime-log/index", Icon: "FolderOpened", Sort: 8, MenuType: 2, Perms: "system:runtimelog:view"},
 		},
 	},
-}
-
-// rbacExtraMenus 旧库升级时补全的菜单（全新安装已在 adminSeedMenuRoots 中）
-var rbacExtraMenus = []menuTree{
-	{Name: "权限管理", Path: "/system/permissions", Component: "system/permission/index", Icon: "Key", Sort: 5, MenuType: 2, Perms: "system:permission:list"},
 }
 
 func upsertPermissions(tx *gorm.DB) (map[string]uint, error) {
@@ -121,130 +115,19 @@ func linkMenuPermissions(tx *gorm.DB, codeToID map[string]uint) error {
 	return nil
 }
 
-func upsertRBACMenus(tx *gorm.DB, codeToID map[string]uint) error {
-	var systemDir model.AdminMenu
-	if err := tx.Where("path = ? AND menu_type = 1", "/system").First(&systemDir).Error; err != nil {
-		return nil
-	}
-	for _, em := range rbacExtraMenus {
-		var m model.AdminMenu
-		err := tx.Where("path = ?", em.Path).First(&m).Error
+func syncSuperAdminPermissions(tx *gorm.DB) error {
+	var role model.AdminRole
+	if err := tx.Where("code = ?", "super_admin").First(&role).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
-			m = model.AdminMenu{
-				ParentID: systemDir.ID, Name: em.Name, Path: em.Path, Component: em.Component,
-				Icon: em.Icon, Sort: em.Sort, MenuType: em.MenuType, Perms: em.Perms,
-			}
-			if pid, ok := codeToID[em.Perms]; ok {
-				m.PermissionID = &pid
-			}
-			if err := tx.Create(&m).Error; err != nil {
-				return err
-			}
-			continue
+			return nil
 		}
-		if err != nil {
-			return err
-		}
-		updates := map[string]interface{}{
-			"parent_id": systemDir.ID, "name": em.Name, "component": em.Component,
-			"icon": em.Icon, "sort": em.Sort, "menu_type": em.MenuType, "perms": em.Perms,
-		}
-		if pid, ok := codeToID[em.Perms]; ok {
-			updates["permission_id"] = pid
-		}
-		if err := tx.Model(&m).Updates(updates).Error; err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func removeLegacyAPIMenu(tx *gorm.DB) error {
-	var m model.AdminMenu
-	err := tx.Where("path = ?", "/system/apis").First(&m).Error
-	if err == gorm.ErrRecordNotFound {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	var childN int64
-	tx.Model(&model.AdminMenu{}).Where("parent_id = ?", m.ID).Count(&childN)
-	if childN > 0 {
-		return errors.New("请先删除接口管理菜单的子项")
-	}
-	return tx.Delete(&m).Error
-}
-
-func syncRolePermissionsFromMenus(tx *gorm.DB) error {
-	var roles []model.AdminRole
-	if err := tx.Preload("Menus").Preload("Permissions").Find(&roles).Error; err != nil {
 		return err
 	}
 	var allPerms []model.AdminPermission
 	if err := tx.Where("status = ?", 1).Find(&allPerms).Error; err != nil {
 		return err
 	}
-
-	for i := range roles {
-		r := &roles[i]
-		if r.Code == "super_admin" {
-			if err := tx.Model(r).Association("Permissions").Replace(allPerms); err != nil {
-				return err
-			}
-			var rbacMenus []model.AdminMenu
-			for _, em := range rbacExtraMenus {
-				var m model.AdminMenu
-				if err := tx.Where("path = ?", em.Path).First(&m).Error; err == nil {
-					rbacMenus = append(rbacMenus, m)
-				}
-			}
-			if len(rbacMenus) > 0 {
-				_ = tx.Model(r).Association("Menus").Append(rbacMenus)
-			}
-			continue
-		}
-		if len(r.Permissions) > 0 {
-			continue
-		}
-		permMap := make(map[uint]model.AdminPermission)
-		for _, m := range r.Menus {
-			if m.PermissionID != nil && *m.PermissionID > 0 {
-				permMap[*m.PermissionID] = model.AdminPermission{ID: *m.PermissionID}
-			}
-			if m.Perms != "" {
-				var p model.AdminPermission
-				if err := tx.Where("code = ?", m.Perms).First(&p).Error; err == nil {
-					permMap[p.ID] = p
-				}
-			}
-		}
-		var listPerms []model.AdminPermission
-		for id := range permMap {
-			var p model.AdminPermission
-			if err := tx.First(&p, id).Error; err == nil && p.PermType == 1 {
-				listPerms = append(listPerms, p)
-			}
-		}
-		for _, lp := range listPerms {
-			var siblings []model.AdminPermission
-			tx.Where("module = ? AND status = 1", lp.Module).Find(&siblings)
-			for _, s := range siblings {
-				permMap[s.ID] = s
-			}
-		}
-		perms := make([]model.AdminPermission, 0, len(permMap))
-		for id := range permMap {
-			perms = append(perms, model.AdminPermission{ID: id})
-		}
-		if len(perms) == 0 {
-			continue
-		}
-		if err := tx.Model(r).Association("Permissions").Replace(perms); err != nil {
-			return err
-		}
-	}
-	return nil
+	return tx.Model(&role).Association("Permissions").Replace(allPerms)
 }
 
 // createAdminMenusDFS 按深度优先创建菜单并返回已插入行（含子树）
@@ -340,16 +223,10 @@ func (Seeds) AdminSeed() {
 			createdAdmin = true
 		}
 
-		if err := upsertRBACMenus(tx, codeToID); err != nil {
-			return err
-		}
-		if err := removeLegacyAPIMenu(tx); err != nil {
-			return err
-		}
 		if err := linkMenuPermissions(tx, codeToID); err != nil {
 			return err
 		}
-		return syncRolePermissionsFromMenus(tx)
+		return syncSuperAdminPermissions(tx)
 	})
 	if err != nil {
 		log.Fatalf("[seed] AdminSeed: %v", err)

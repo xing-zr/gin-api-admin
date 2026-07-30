@@ -26,7 +26,6 @@ func (h *AdminRuntimeLogController) List(c *gin.Context) {
 }
 
 // Content GET /admin/runtime-logs/content
-// 无 mode：兼容旧版整文件或末尾 512KB
 // mode=lines&startLine=&lineLimit= 从文件头按行分页
 // mode=tail&lineLimit= 文件末尾若干行
 // mode=tail_older&beforeByte=&lineLimit= 取 beforeByte 之前的最后若干行
@@ -39,12 +38,7 @@ func (h *AdminRuntimeLogController) Content(c *gin.Context) {
 	}
 	mode := c.Query("mode")
 	if mode == "" {
-		data, err := service.ReadRuntimeFileLegacy(path)
-		if err != nil {
-			response.FailServer(c, err.Error())
-			return
-		}
-		response.OK(c, data)
+		response.FailBadRequest(c, "mode required: lines|tail|tail_older|bytes")
 		return
 	}
 
@@ -93,6 +87,6 @@ func (h *AdminRuntimeLogController) Content(c *gin.Context) {
 		}
 		response.OK(c, data)
 	default:
-		response.FailBadRequest(c, "invalid mode: use lines|tail|tail_older|bytes or omit for legacy")
+		response.FailBadRequest(c, "invalid mode: use lines|tail|tail_older|bytes")
 	}
 }

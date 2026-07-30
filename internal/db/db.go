@@ -2,12 +2,13 @@ package db
 
 import (
 	"fmt"
-	"github.com/xing-zr/gin-api-admin/config"
-	"github.com/xing-zr/gin-api-admin/internal/db/dbmysql"
-	"github.com/xing-zr/gin-api-admin/internal/db/dbpostgres"
 	"log"
 	"reflect"
 	"strings"
+
+	"github.com/xing-zr/gin-api-admin/config"
+	"github.com/xing-zr/gin-api-admin/internal/db/dbmysql"
+	"github.com/xing-zr/gin-api-admin/internal/db/dbpostgres"
 
 	"github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgconn"
@@ -61,6 +62,20 @@ func TableNotExist(err error) bool {
 	return false
 }
 
+// tableCommentFromModel 读取模型首字段 _tableComment 上的 comment 标签
+func tableCommentFromModel(d interface{}) string {
+	v := reflect.ValueOf(d)
+	modelType := reflect.Indirect(v).Type()
+	if modelType.NumField() == 0 {
+		return ""
+	}
+	f := modelType.Field(0)
+	if f.Name != "_tableComment" {
+		return ""
+	}
+	return strings.TrimSpace(f.Tag.Get("comment"))
+}
+
 // Migrate 数据库迁移
 func Migrate(db *gorm.DB, dst ...interface{}) error {
 	if IsMysql() {
@@ -81,7 +96,26 @@ func Migrate(db *gorm.DB, dst ...interface{}) error {
 		return nil
 	}
 	if IsPostgresql() {
-		return db.AutoMigrate(dst...)
+		if err := db.AutoMigrate(dst...); err != nil {
+			return err
+		}
+		// PG 不支持建表时带 COMMENT，需 AutoMigrate 后再执行 COMMENT ON TABLE
+		for _, d := range dst {
+			c := tableCommentFromModel(d)
+			if c == "" {
+				continue
+			}
+			stmt := &gorm.Statement{DB: db}
+			if err := stmt.Parse(d); err != nil {
+				return err
+			}
+			safe := strings.ReplaceAll(c, "'", "''")
+			sql := fmt.Sprintf(`COMMENT ON TABLE "%s" IS '%s'`, stmt.Schema.Table, safe)
+			if err := db.Exec(sql).Error; err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 	return nil
 }

@@ -219,9 +219,10 @@ func buildLoginResp(userID uint, token, refreshToken string) (*LoginResp, error)
 
 func menusForSnapshot(snap *UserPermSnapshot) ([]model.AdminMenu, error) {
 	var all []model.AdminMenu
-	if err := db.DB.Preload("Permission").Order("sort ASC, id ASC").Find(&all).Error; err != nil {
+	if err := db.DB.Order("sort ASC, id ASC").Find(&all).Error; err != nil {
 		return nil, err
 	}
+	fillMenuPermissions(all)
 	if snap.SuperAdmin {
 		return filterNavMenus(all), nil
 	}

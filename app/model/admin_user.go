@@ -10,7 +10,7 @@ type AdminUser struct {
 	Avatar        string      `gorm:"size:255;comment:头像URL" json:"avatar"`
 	Status        int8        `gorm:"not null;default:1;index;comment:状态，1启用0禁用" json:"status"`
 	DeptID        *uint       `gorm:"index;comment:所属部门ID，可空" json:"deptId"`
-	Dept          *AdminDept  `gorm:"foreignKey:DeptID" json:"dept,omitempty"`
+	Dept          *AdminDept  `gorm:"-" json:"dept,omitempty"` // 非库外键，业务代码填充
 	Roles         []AdminRole `gorm:"many2many:admin_user_role;" json:"roles"`
 	TimestampsIndex
 }

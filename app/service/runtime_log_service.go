@@ -15,11 +15,10 @@ import (
 )
 
 const (
-	runtimeLogMaxBytesLegacy = 512 * 1024
-	maxLineLimit             = 500
-	maxByteChunk             = 512 * 1024
-	readChunkSize            = 256 * 1024
-	maxScanToken = 4 * 1024 * 1024
+	maxLineLimit  = 500
+	maxByteChunk  = 512 * 1024
+	readChunkSize = 256 * 1024
+	maxScanToken  = 4 * 1024 * 1024
 )
 
 // RuntimeEntry runtime 目录下列表项（path 为相对 runtime 的路径，正斜杠）
@@ -49,8 +48,6 @@ type RuntimeFileReadResult struct {
 	ByteLength     int   `json:"byteLength,omitempty"`
 	NextByteOffset int64 `json:"nextByteOffset,omitempty"`
 	ByteEof        bool  `json:"byteEof,omitempty"`
-
-	LegacyTruncated bool `json:"truncated,omitempty"`
 }
 
 func joinRuntimeRoot(rel string) (abs string, err error) {
@@ -372,38 +369,4 @@ func ReadRuntimeBytes(rel string, byteOffset int64, byteLimit int) (*RuntimeFile
 		NextByteOffset: next, ByteEof: eof,
 		HasMoreAfter: !eof,
 	}, nil
-}
-
-// ReadRuntimeFileLegacy 无分页参数时：整文件或末尾 512KB
-func ReadRuntimeFileLegacy(rel string) (*RuntimeFileReadResult, error) {
-	abs, size, relSlash, err := openRuntimeFile(rel)
-	if err != nil {
-		return nil, err
-	}
-	res := &RuntimeFileReadResult{Path: relSlash, Size: size, Mode: "legacy"}
-	if size <= runtimeLogMaxBytesLegacy {
-		b, err := os.ReadFile(abs)
-		if err != nil {
-			return nil, err
-		}
-		res.Content = string(b)
-		res.LegacyTruncated = false
-		return res, nil
-	}
-	f, err := os.Open(abs)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	start := size - runtimeLogMaxBytesLegacy
-	if _, err := f.Seek(start, io.SeekStart); err != nil {
-		return nil, err
-	}
-	b, err := io.ReadAll(io.LimitReader(f, runtimeLogMaxBytesLegacy))
-	if err != nil {
-		return nil, err
-	}
-	res.Content = string(b)
-	res.LegacyTruncated = true
-	return res, nil
 }

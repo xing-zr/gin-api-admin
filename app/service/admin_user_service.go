@@ -53,7 +53,7 @@ func AdminUserList(req AdminUserListReq) (list []model.AdminUser, total int64, e
 	if req.PageSize < 1 || req.PageSize > 100 {
 		req.PageSize = 10
 	}
-	q := db.DB.Model(&model.AdminUser{}).Preload("Roles").Preload("Dept")
+	q := db.DB.Model(&model.AdminUser{}).Preload("Roles")
 	if req.Keyword != "" {
 		kw := "%" + req.Keyword + "%"
 		q = q.Where("username LIKE ? OR nickname LIKE ?", kw, kw)
@@ -62,14 +62,18 @@ func AdminUserList(req AdminUserListReq) (list []model.AdminUser, total int64, e
 		return
 	}
 	err = q.Order("id DESC").Offset((req.Page - 1) * req.PageSize).Limit(req.PageSize).Find(&list).Error
+	if err == nil {
+		fillUserDepts(list)
+	}
 	return
 }
 
 func AdminUserGet(id uint) (*model.AdminUser, error) {
 	var u model.AdminUser
-	if err := db.DB.Preload("Roles").Preload("Dept").First(&u, id).Error; err != nil {
+	if err := db.DB.Preload("Roles").First(&u, id).Error; err != nil {
 		return nil, err
 	}
+	fillUserDept(&u)
 	return &u, nil
 }
 

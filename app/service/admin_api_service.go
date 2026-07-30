@@ -31,7 +31,7 @@ func AdminAPIList(req AdminAPIListReq) (list []model.AdminAPI, total int64, err 
 	if req.PageSize < 1 || req.PageSize > 100 {
 		req.PageSize = 10
 	}
-	q := db.DB.Model(&model.AdminAPI{}).Preload("Permission")
+	q := db.DB.Model(&model.AdminAPI{})
 	if req.Keyword != "" {
 		kw := "%" + req.Keyword + "%"
 		q = q.Where("path_pattern LIKE ? OR name LIKE ?", kw, kw)
@@ -46,14 +46,18 @@ func AdminAPIList(req AdminAPIListReq) (list []model.AdminAPI, total int64, err 
 		return
 	}
 	err = q.Order("id DESC").Offset((req.Page - 1) * req.PageSize).Limit(req.PageSize).Find(&list).Error
+	if err == nil {
+		fillAPIPermissions(list)
+	}
 	return
 }
 
 func AdminAPIGet(id uint) (*model.AdminAPI, error) {
 	var row model.AdminAPI
-	if err := db.DB.Preload("Permission").First(&row, id).Error; err != nil {
+	if err := db.DB.First(&row, id).Error; err != nil {
 		return nil, err
 	}
+	fillAPIPermission(&row)
 	return &row, nil
 }
 

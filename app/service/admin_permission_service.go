@@ -28,9 +28,10 @@ type AdminPermissionSaveReq struct {
 func resolvePermissionModule(menuID uint, module string) (string, error) {
 	if menuID > 0 {
 		var m model.AdminMenu
-		if err := db.DB.Preload("Permission").First(&m, menuID).Error; err != nil {
+		if err := db.DB.First(&m, menuID).Error; err != nil {
 			return "", errors.New("所选菜单不存在")
 		}
+		fillMenuPermission(&m)
 		if m.MenuType != 2 {
 			return "", errors.New("请选择页面类型的菜单")
 		}
@@ -147,7 +148,7 @@ func AdminPermissionDelete(id uint) error {
 		return errors.New("仍有接口引用该权限，请先解除接口绑定")
 	}
 	var roleN int64
-	db.DB.Table("admin_role_permission").Where("admin_permission_id = ?", id).Count(&roleN)
+	db.DB.Model(&model.AdminRolePermission{}).Where("admin_permission_id = ?", id).Count(&roleN)
 	if roleN > 0 {
 		return errors.New("仍有角色使用该权限，请先从角色中移除")
 	}

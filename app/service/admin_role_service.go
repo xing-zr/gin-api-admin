@@ -20,7 +20,6 @@ type AdminRoleSaveReq struct {
 	Remark        string `json:"remark"`
 	Status        int8   `json:"status"`
 	PermissionIDs []uint `json:"permissionIds"`
-	MenuIDs       []uint `json:"menuIds"` // 兼容旧前端，优先 permissionIds
 }
 
 func AdminRoleList(req AdminRoleListReq) (list []model.AdminRole, total int64, err error) {
@@ -50,36 +49,6 @@ func AdminRoleGet(id uint) (*model.AdminRole, error) {
 	return &r, nil
 }
 
-func resolvePermissionIDs(req AdminRoleSaveReq) ([]uint, error) {
-	if len(req.PermissionIDs) > 0 {
-		return req.PermissionIDs, nil
-	}
-	if len(req.MenuIDs) == 0 {
-		return nil, nil
-	}
-	var menus []model.AdminMenu
-	if err := db.DB.Preload("Permission").Find(&menus, req.MenuIDs).Error; err != nil {
-		return nil, err
-	}
-	idSet := make(map[uint]struct{})
-	for _, m := range menus {
-		if m.PermissionID != nil && *m.PermissionID > 0 {
-			idSet[*m.PermissionID] = struct{}{}
-		}
-		if m.Perms != "" {
-			var p model.AdminPermission
-			if err := db.DB.Where("code = ?", m.Perms).First(&p).Error; err == nil {
-				idSet[p.ID] = struct{}{}
-			}
-		}
-	}
-	ids := make([]uint, 0, len(idSet))
-	for id := range idSet {
-		ids = append(ids, id)
-	}
-	return ids, nil
-}
-
 func AdminRoleCreate(req AdminRoleSaveReq) error {
 	var n int64
 	db.DB.Model(&model.AdminRole{}).Where("code = ?", req.Code).Count(&n)
@@ -90,19 +59,15 @@ func AdminRoleCreate(req AdminRoleSaveReq) error {
 	if r.Status == 0 {
 		r.Status = 1
 	}
-	permIDs, err := resolvePermissionIDs(req)
-	if err != nil {
-		return err
-	}
 	return db.DB.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(&r).Error; err != nil {
 			return err
 		}
-		if len(permIDs) == 0 {
+		if len(req.PermissionIDs) == 0 {
 			return nil
 		}
 		var perms []model.AdminPermission
-		if err := tx.Find(&perms, permIDs).Error; err != nil {
+		if err := tx.Find(&perms, req.PermissionIDs).Error; err != nil {
 			return err
 		}
 		if err := tx.Model(&r).Association("Permissions").Replace(perms); err != nil {
@@ -123,10 +88,7 @@ func AdminRoleUpdate(id uint, req AdminRoleSaveReq) error {
 	if n > 0 {
 		return errors.New("角色编码已存在")
 	}
-	permIDs, err := resolvePermissionIDs(req)
-	if err != nil {
-		return err
-	}
+	permIDs := req.PermissionIDs
 	if r.Code == RoleCodeSuperAdmin {
 		var allPerms []model.AdminPermission
 		if err := db.DB.Where("status = ?", 1).Find(&allPerms).Error; err != nil {

@@ -24,6 +24,9 @@ func GetModels() []any {
 		&model.AdminMenu{},
 		&model.AdminPermission{},
 		&model.AdminAPI{},
+		&model.AdminUserRole{},
+		&model.AdminRoleMenu{},
+		&model.AdminRolePermission{},
 		&model.AdminLoginLog{},
 		&model.AdminOpLog{},
 	}

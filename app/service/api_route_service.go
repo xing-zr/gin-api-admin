@@ -25,9 +25,10 @@ func InitAPIRoutes() error {
 
 func ReloadAPIRoutes() error {
 	var rows []model.AdminAPI
-	if err := db.DB.Preload("Permission").Where("status = ?", 1).Find(&rows).Error; err != nil {
+	if err := db.DB.Where("status = ?", 1).Find(&rows).Error; err != nil {
 		return err
 	}
+	fillAPIPermissions(rows)
 	list := make([]apiRouteEntry, 0, len(rows))
 	for _, r := range rows {
 		code := r.Permission.Code

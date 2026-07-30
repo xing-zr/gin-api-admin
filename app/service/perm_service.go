@@ -177,7 +177,7 @@ func InvalidateUserPermCache(userIDs ...uint) {
 
 func userIDsByRole(roleID uint) []uint {
 	var ids []uint
-	db.DB.Table("admin_user_role").Where("admin_role_id = ?", roleID).Pluck("admin_user_id", &ids)
+	db.DB.Model(&model.AdminUserRole{}).Where("admin_role_id = ?", roleID).Pluck("admin_user_id", &ids)
 	return ids
 }
 
@@ -244,9 +244,10 @@ func resolveModuleLabels(perms []model.AdminPermission) map[string]string {
 
 	labels := make(map[string]string)
 	var menus []model.AdminMenu
-	if err := db.DB.Preload("Permission").Where("menu_type = ?", 2).Order("sort ASC, id ASC").Find(&menus).Error; err != nil {
+	if err := db.DB.Where("menu_type = ?", 2).Order("sort ASC, id ASC").Find(&menus).Error; err != nil {
 		return labels
 	}
+	fillMenuPermissions(menus)
 	for _, m := range menus {
 		mod := ""
 		if m.Permission != nil && m.Permission.Module != "" {
